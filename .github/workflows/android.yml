@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main" ]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,3 +27,10 @@ jobs:
         with:
           name: OUDI-Downloader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk OUDI-Downloader.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest OUDI-Downloader.apk --title "OUDI Downloader (latest)" --notes "Latest build from main. Direct APK download." --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
