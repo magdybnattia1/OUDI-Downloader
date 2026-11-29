@@ -277,6 +277,223 @@ private fun notifyDownloadResult(context: Context, title: String, text: String, 
     }
 }
 
+private fun openFollowing(startUrl: String, referer: String?): HttpURLConnection {
+    var current = startUrl
+    var redirects = 0
+    while (true) {
+        val connection = URL(current).openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 20000
+        connection.readTimeout = 30000
+        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+        connection.setRequestProperty("Accept", "*/*")
+        if (referer != null) connection.setRequestProperty("Referer", referer)
+        val code = connection.responseCode
+        if (code in listOf(301, 302, 303, 307, 308)) {
+            val location = connection.getHeaderField("Location") ?: throw java.io.IOException("تحويل بدون عنوان")
+            val next = URL(URL(current), location).toString()
+            connection.disconnect()
+            if (!next.startsWith("https://")) throw java.io.IOException("تحويل إلى رابط غير آمن")
+            redirects += 1
+            if (redirects > 5) throw java.io.IOException("تحويلات كثيرة")
+            current = next
+            continue
+        }
+        if (code !in 200..299) {
+            connection.disconnect()
+            throw java.io.IOException("الخادم رد بالكود $code (ممكن الرابط انتهت صلاحيته، افحصه من جديد)")
+        }
+        return connection
+    }
+}
+
+private class OutTarget(val stream: java.io.OutputStream, val finish: () -> String, val abort: () -> Unit)
+
+private fun openDownloadsTarget(context: Context, fileName: String, mime: String): OutTarget {
+    val resolver = context.contentResolver
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw java.io.IOException("تعذر إنشاء الملف في Downloads")
+        val stream = resolver.openOutputStream(uri) ?: throw java.io.IOException("تعذر فتح الملف للكتابة")
+        return OutTarget(
+            stream,
+            {
+                stream.close()
+                val done = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                resolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: fileName
+            },
+            {
+                runCatching { stream.close() }
+                runCatching { resolver.delete(uri, null, null) }
+            }
+        )
+    }
+    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    dir.mkdirs()
+    var target = java.io.File(dir, fileName)
+    var n = 2
+    while (target.exists()) {
+        val dot = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+        target = java.io.File(dir, fileName.substring(0, dot) + " ($n)" + fileName.substring(dot))
+        n += 1
+    }
+    val finalTarget = target
+    val stream = java.io.FileOutputStream(finalTarget)
+    return OutTarget(
+        stream,
+        { stream.close(); finalTarget.name },
+        { runCatching { stream.close() }; runCatching { finalTarget.delete() } }
+    )
+}
+
+private fun downloadAsMp3(
+    context: Context,
+    url: String,
+    fileName: String,
+    referer: String?,
+    onStatus: (String) -> Unit
+): String {
+    val temp = java.io.File(context.cacheDir, "oudi_video_tmp")
+    temp.delete()
+    var target: OutTarget? = null
+    var codec: android.media.MediaCodec? = null
+    val extractor = android.media.MediaExtractor()
+    var lameStarted = false
+    try {
+        val connection = openFollowing(url, referer)
+        try {
+            val total = connection.contentLengthLong
+            var lastPost = 0L
+            java.io.FileOutputStream(temp).use { out ->
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        done += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastPost > 500) {
+                            lastPost = now
+                            onStatus(
+                                if (total > 0) "جارٍ تنزيل الفيديو • ${(done * 100 / total).coerceIn(0, 100)}%"
+                                else "جارٍ تنزيل الفيديو • ${done / 1024} كيلوبايت"
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+
+        onStatus("جارٍ التحويل إلى MP3...")
+        extractor.setDataSource(temp.absolutePath)
+        var track = -1
+        for (i in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith("audio/")) { track = i; break }
+        }
+        if (track < 0) throw java.io.IOException("الفيديو ده مفيهوش صوت")
+        extractor.selectTrack(track)
+        val format = extractor.getTrackFormat(track)
+        val mime = format.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+        var sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+        var channels = format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+        val durationUs = if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) format.getLong(android.media.MediaFormat.KEY_DURATION) else 0L
+
+        val mp3Name = fileName.substringBeforeLast('.', fileName).ifBlank { "audio" } + ".mp3"
+        target = openDownloadsTarget(context, mp3Name, "audio/mpeg")
+        val decoder = android.media.MediaCodec.createDecoderByType(mime)
+        codec = decoder
+        decoder.configure(format, null, null, 0)
+        decoder.start()
+        val info = android.media.MediaCodec.BufferInfo()
+        var inputDone = false
+        var outputDone = false
+        var lastPost = 0L
+        while (!outputDone) {
+            if (!inputDone) {
+                val inIndex = decoder.dequeueInputBuffer(10000)
+                if (inIndex >= 0) {
+                    val inBuf = decoder.getInputBuffer(inIndex)!!
+                    val size = extractor.readSampleData(inBuf, 0)
+                    if (size < 0) {
+                        decoder.queueInputBuffer(inIndex, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val outIndex = decoder.dequeueOutputBuffer(info, 10000)
+            if (outIndex == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val of = decoder.outputFormat
+                sampleRate = of.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+                channels = of.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+            } else if (outIndex >= 0) {
+                if (info.size > 0) {
+                    val outBuf = decoder.getOutputBuffer(outIndex)!!
+                    outBuf.position(info.offset)
+                    outBuf.limit(info.offset + info.size)
+                    val shortBuf = outBuf.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                    val pcm = ShortArray(shortBuf.remaining())
+                    shortBuf.get(pcm)
+                    if (!lameStarted) {
+                        com.hualee.lame.LameControl.init(sampleRate, 2, sampleRate, 128, 2)
+                        lameStarted = true
+                    }
+                    val ch = channels.coerceAtLeast(1)
+                    val frames = pcm.size / ch
+                    val stereo = ShortArray(frames * 2)
+                    for (f in 0 until frames) {
+                        stereo[f * 2] = pcm[f * ch]
+                        stereo[f * 2 + 1] = if (ch > 1) pcm[f * ch + 1] else pcm[f * ch]
+                    }
+                    val mp3buf = ByteArray((1.25 * frames).toInt() + 7200)
+                    val written = com.hualee.lame.LameControl.encodeInterleaved(stereo, frames, mp3buf)
+                    if (written > 0) target.stream.write(mp3buf, 0, written)
+                    val now = System.currentTimeMillis()
+                    if (durationUs > 0 && now - lastPost > 500) {
+                        lastPost = now
+                        onStatus("جارٍ التحويل إلى MP3 • ${(info.presentationTimeUs * 100 / durationUs).coerceIn(0, 100)}%")
+                    }
+                }
+                decoder.releaseOutputBuffer(outIndex, false)
+                if ((info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+            }
+        }
+        if (lameStarted) {
+            val tail = ByteArray(7200)
+            val written = com.hualee.lame.LameControl.flush(tail)
+            if (written > 0) target.stream.write(tail, 0, written)
+        }
+        return target.finish()
+    } catch (e: Exception) {
+        target?.abort?.invoke()
+        throw e
+    } finally {
+        if (lameStarted) runCatching { com.hualee.lame.LameControl.close() }
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        runCatching { extractor.release() }
+        temp.delete()
+    }
+}
+
 private data class DownloadSnapshot(
     val id: Long,
     val title: String,
@@ -667,6 +884,50 @@ private fun OudiApp(context: Context) {
                                 Icon(Icons.Default.Download, null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("تحميل الصيغة المختارة", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    selectedFormat?.let { format ->
+                                        if (!isAllowedDownloadTarget(format.url)) {
+                                            status = "رابط التنزيل الناتج غير صالح أو غير مسموح."
+                                        } else {
+                                            val guessedFileName = URLUtil.guessFileName(format.url, null, format.mimeType)
+                                            val preferredName = title.ifBlank { inspectedFileName }
+                                            val requestedFileName = buildDownloadFileName(preferredName, guessedFileName)
+                                            val mediaHost = runCatching { Uri.parse(format.url).host?.lowercase() }.getOrNull().orEmpty()
+                                            val sourceHost = runCatching { Uri.parse(format.sourcePageUrl).host?.lowercase() }.getOrNull().orEmpty()
+                                            val isFacebookSource = sourceHost == "facebook.com" || sourceHost.endsWith(".facebook.com") || sourceHost == "fb.watch"
+                                            val isFacebookCdn = mediaHost == "fbcdn.net" || mediaHost.endsWith(".fbcdn.net")
+                                            val referer = if (isFacebookSource && isFacebookCdn) "https://www.facebook.com/" else null
+                                            val appContext = context.applicationContext
+                                            val mainHandler = Handler(Looper.getMainLooper())
+                                            status = "بدأ التحويل إلى MP3... لا تقفل التطبيق لحد ما يخلص."
+                                            Thread {
+                                                val message = try {
+                                                    val savedName = downloadAsMp3(appContext, format.url, requestedFileName, referer) { text ->
+                                                        mainHandler.post { status = text }
+                                                    }
+                                                    notifyDownloadResult(appContext, "اكتمل التحويل إلى MP3", savedName, true)
+                                                    "اكتمل التحويل وتم الحفظ في مجلد Downloads باسم: $savedName"
+                                                } catch (e: Throwable) {
+                                                    val failure = "فشل التحويل: ${e.message ?: "خطأ غير معروف"}"
+                                                    notifyDownloadResult(appContext, "فشل التحويل إلى MP3", failure, false)
+                                                    failure
+                                                }
+                                                mainHandler.post { status = message }
+                                            }.start()
+                                        }
+                                    }
+                                },
+                                enabled = selectedFormat != null && legacyStoragePermissionGranted,
+                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Download, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("تحميل كـ MP3", fontWeight = FontWeight.Bold)
                             }
                         }
 
