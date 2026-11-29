@@ -18,5 +18,6 @@ internal fun isAllowedDownloadTarget(rawUrl: String): Boolean {
     val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
     val scheme = uri.scheme?.lowercase(Locale.ROOT)
     if (scheme != "http" && scheme != "https") return false
+    if (uri.rawUserInfo != null || uri.host.isNullOrBlank()) return false
     return !isYouTubeUrl(rawUrl)
 }

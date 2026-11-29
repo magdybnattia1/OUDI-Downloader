@@ -341,6 +341,10 @@ private fun OudiApp(context: Context) {
                                     availableFormats = emptyList()
                                     selectedFormat = null
                                     status = "رابط مشاهدة YouTube ليس رابط ملف قابلًا للتنزيل. استخدم خيارات YouTube الرسمية."
+                                } else if (!isAllowedDownloadTarget(clean)) {
+                                    availableFormats = emptyList()
+                                    selectedFormat = null
+                                    status = "الرابط غير صالح أو يحتوي على بيانات دخول مضمّنة. أزل اسم المستخدم وكلمة المرور من الرابط قبل الفحص."
                                 } else {
                                     inspectionGeneration += 1
                                     val requestGeneration = inspectionGeneration

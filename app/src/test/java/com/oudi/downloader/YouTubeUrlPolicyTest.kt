@@ -36,6 +36,19 @@ class YouTubeUrlPolicyTest {
 
     
     @Test
+    fun rejectsUrlsWithEmbeddedCredentialsOrMissingHosts() {
+        listOf(
+            "https://user:password@cdn.example/video.mp4",
+            "https://user%40name:password@cdn.example/video.mp4",
+            "https://@cdn.example/video.mp4",
+            "https:///video.mp4",
+            "http:///cdn.example/video.mp4"
+        ).forEach { assertFalse("Must reject credentials or a missing host: $it", isAllowedDownloadTarget(it)) }
+
+        assertTrue(isAllowedDownloadTarget("https://cdn.example/video.mp4?token=user@domain"))
+    }
+
+    @Test
     fun rejectsYouTubeOrNonHttpFormatTargetsEvenWhenReturnedByApi() {
         listOf(
             "https://youtube.com/watch?v=abc",
