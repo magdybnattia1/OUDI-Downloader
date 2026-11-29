@@ -141,6 +141,114 @@ private fun describeDownloadFailure(reason: Int): String = when (reason) {
 }
 
 
+private fun saveToDownloads(
+    context: Context,
+    startUrl: String,
+    fileName: String,
+    mimeType: String,
+    referer: String?,
+    onProgress: (Long, Long) -> Unit
+): String {
+    var current = startUrl
+    var redirects = 0
+    var connection: HttpURLConnection
+    while (true) {
+        connection = URL(current).openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 20000
+        connection.readTimeout = 30000
+        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+        connection.setRequestProperty("Accept", "*/*")
+        if (referer != null) connection.setRequestProperty("Referer", referer)
+        val code = connection.responseCode
+        if (code in listOf(301, 302, 303, 307, 308)) {
+            val location = connection.getHeaderField("Location") ?: throw java.io.IOException("تحويل بدون عنوان")
+            val next = URL(URL(current), location).toString()
+            connection.disconnect()
+            if (!next.startsWith("https://")) throw java.io.IOException("تحويل إلى رابط غير آمن")
+            redirects += 1
+            if (redirects > 5) throw java.io.IOException("تحويلات كثيرة")
+            current = next
+            continue
+        }
+        if (code !in 200..299) {
+            connection.disconnect()
+            throw java.io.IOException("الخادم رد بالكود $code (ممكن الرابط انتهت صلاحيته، افحصه من جديد)")
+        }
+        break
+    }
+    val total = connection.contentLengthLong
+    val mime = mimeType.ifBlank { connection.contentType?.substringBefore(';')?.trim().orEmpty() }.ifBlank { "application/octet-stream" }
+    try {
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw java.io.IOException("تعذر إنشاء الملف في Downloads")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    copyWithProgress(connection, out, total, onProgress)
+                } ?: throw java.io.IOException("تعذر فتح الملف للكتابة")
+                val done = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+            val savedName = resolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+            return savedName ?: fileName
+        } else {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            var target = java.io.File(dir, fileName)
+            var n = 2
+            while (target.exists()) {
+                val dot = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+                target = java.io.File(dir, fileName.substring(0, dot) + " ($n)" + fileName.substring(dot))
+                n += 1
+            }
+            try {
+                java.io.FileOutputStream(target).use { out -> copyWithProgress(connection, out, total, onProgress) }
+            } catch (e: Exception) {
+                runCatching { target.delete() }
+                throw e
+            }
+            return target.name
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun copyWithProgress(
+    connection: HttpURLConnection,
+    out: java.io.OutputStream,
+    total: Long,
+    onProgress: (Long, Long) -> Unit
+) {
+    connection.inputStream.use { input ->
+        val buffer = ByteArray(64 * 1024)
+        var done = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            done += read
+            onProgress(done, total)
+        }
+        out.flush()
+    }
+}
+
 private data class DownloadSnapshot(
     val id: Long,
     val title: String,
@@ -480,33 +588,40 @@ private fun OudiApp(context: Context) {
                                             if (!isAllowedDownloadTarget(format.url)) {
                                                 status = "رابط التنزيل الناتج غير صالح أو غير مسموح؛ روابط مشاهدة YouTube ليست ملفات قابلة للتنزيل."
                                             } else {
-                                                val mediaUri = Uri.parse(format.url)
                                                 val guessedFileName = URLUtil.guessFileName(format.url, null, format.mimeType)
                                                 val preferredName = title.ifBlank { inspectedFileName }
                                                 val requestedFileName = buildDownloadFileName(preferredName, guessedFileName)
-                                                val manager = downloadManager
-                                                val fileName = uniqueDownloadFileName(requestedFileName, existingDownloadTitles(manager))
-                                                val request = DownloadManager.Request(mediaUri)
-                                                    .setTitle(fileName)
-                                                    .setDescription("OUDI Downloader • ${format.label}")
-                                                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                                    .setAllowedOverMetered(true)
-                                                    .setAllowedOverRoaming(false)
-                                                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                                if (format.mimeType.isNotBlank()) {
-                                                    request.setMimeType(format.mimeType)
-                                                }
-                                                request.addRequestHeader("Accept", "*/*")
+                                                val mediaHost = runCatching { Uri.parse(format.url).host?.lowercase() }.getOrNull().orEmpty()
                                                 val sourceHost = runCatching { Uri.parse(format.sourcePageUrl).host?.lowercase() }.getOrNull().orEmpty()
-                                                val mediaHost = mediaUri.host?.lowercase().orEmpty()
-                                                val isFacebookSource = sourceHost == "facebook.com" || sourceHost.endsWith(".facebook.com")
+                                                val isFacebookSource = sourceHost == "facebook.com" || sourceHost.endsWith(".facebook.com") || sourceHost == "fb.watch"
                                                 val isFacebookCdn = mediaHost == "fbcdn.net" || mediaHost.endsWith(".fbcdn.net")
-                                                if (isFacebookSource && isFacebookCdn && format.sourcePageUrl.startsWith("https://")) {
-                                                    request.addRequestHeader("Referer", format.sourcePageUrl)
-                                                }
-                                                val downloadId = manager.enqueue(request)
-                                                status = "تمت إضافة التنزيل رقم $downloadId. سيواصل Android إدارته حتى بعد إغلاق التطبيق."
-                                                recentDownloads = loadRecentDownloads(manager)
+                                                val referer = if (isFacebookSource && isFacebookCdn) "https://www.facebook.com/" else null
+                                                val appContext = context.applicationContext
+                                                val mainHandler = Handler(Looper.getMainLooper())
+                                                status = "بدأ التنزيل... لا تقفل التطبيق لحد ما يخلص."
+                                                Thread {
+                                                    var lastPost = 0L
+                                                    val message = try {
+                                                        val savedName = saveToDownloads(
+                                                            appContext, format.url, requestedFileName, format.mimeType, referer
+                                                        ) { done, total ->
+                                                            val now = System.currentTimeMillis()
+                                                            if (now - lastPost > 500) {
+                                                                lastPost = now
+                                                                val text = if (total > 0) {
+                                                                    "جارٍ التنزيل • ${(done * 100 / total).coerceIn(0, 100)}%"
+                                                                } else {
+                                                                    "جارٍ التنزيل • ${done / 1024} كيلوبايت"
+                                                                }
+                                                                mainHandler.post { status = text }
+                                                            }
+                                                        }
+                                                        "اكتمل التنزيل وتم الحفظ في مجلد Downloads باسم: $savedName"
+                                                    } catch (e: Exception) {
+                                                        "فشل التنزيل: ${e.message ?: "خطأ غير معروف"}"
+                                                    }
+                                                    mainHandler.post { status = message }
+                                                }.start()
                                             }
                                         } catch (e: Exception) {
                                             status = "تعذر بدء التنزيل: ${e.message ?: "خطأ غير معروف"}"
