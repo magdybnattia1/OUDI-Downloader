@@ -249,6 +249,34 @@ private fun copyWithProgress(
     }
 }
 
+private fun notifyDownloadResult(context: Context, title: String, text: String, success: Boolean) {
+    runCatching {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "oudi_downloads"
+        manager.createNotificationChannel(
+            android.app.NotificationChannel(channelId, "تنزيلات OUDI", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val openIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val pending = android.app.PendingIntent.getActivity(
+            context, 0, openIntent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = android.app.Notification.Builder(context, channelId)
+            .setSmallIcon(
+                if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
+            )
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        manager.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notification)
+    }
+}
+
 private data class DownloadSnapshot(
     val id: Long,
     val title: String,
@@ -616,9 +644,12 @@ private fun OudiApp(context: Context) {
                                                                 mainHandler.post { status = text }
                                                             }
                                                         }
+                                                        notifyDownloadResult(appContext, "اكتمل التنزيل", savedName, true)
                                                         "اكتمل التنزيل وتم الحفظ في مجلد Downloads باسم: $savedName"
                                                     } catch (e: Exception) {
-                                                        "فشل التنزيل: ${e.message ?: "خطأ غير معروف"}"
+                                                        val failure = "فشل التنزيل: ${e.message ?: "خطأ غير معروف"}"
+                                                        notifyDownloadResult(appContext, "فشل التنزيل", failure, false)
+                                                        failure
                                                     }
                                                     mainHandler.post { status = message }
                                                 }.start()
