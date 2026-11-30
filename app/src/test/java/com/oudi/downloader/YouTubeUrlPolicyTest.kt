@@ -49,6 +49,30 @@ class YouTubeUrlPolicyTest {
     }
 
     @Test
+    fun rejectsYouTubeMediaCdnAndUnsafeRedirectTargets() {
+        listOf(
+            "https://rr1---sn-example.googlevideo.com/videoplayback",
+            "https://googlevideo.com/videoplayback",
+            "https://m.youtube.com/watch?v=abc"
+        ).forEach {
+            assertTrue("Expected YouTube media URL: $it", isYouTubeUrl(it))
+            assertFalse("YouTube media must not be a download target: $it", isAllowedDownloadTarget(it))
+            assertFalse("YouTube media must not be a redirect target: $it", isAllowedRedirectTarget(it))
+        }
+
+        listOf(
+            "http://cdn.example/video.mp4",
+            "https://user:password@cdn.example/video.mp4",
+            "https://youtube.com/watch?v=abc",
+            "https://cdn.example/video.mp4"
+        ).take(3).forEach {
+            assertFalse("Unsafe redirect must be rejected: $it", isAllowedRedirectTarget(it))
+        }
+
+        assertTrue(isAllowedRedirectTarget("https://cdn.example/video.mp4"))
+    }
+
+    @Test
     fun rejectsYouTubeOrNonHttpFormatTargetsEvenWhenReturnedByApi() {
         listOf(
             "https://youtube.com/watch?v=abc",
