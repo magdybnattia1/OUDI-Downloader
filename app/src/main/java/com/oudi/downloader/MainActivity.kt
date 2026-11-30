@@ -165,7 +165,7 @@ private fun saveToDownloads(
             val location = connection.getHeaderField("Location") ?: throw java.io.IOException("تحويل بدون عنوان")
             val next = URL(URL(current), location).toString()
             connection.disconnect()
-            if (!next.startsWith("https://")) throw java.io.IOException("تحويل إلى رابط غير آمن")
+            if (!isAllowedRedirectTarget(next)) throw java.io.IOException("تم رفض التحويل إلى نطاق غير مسموح أو اتصال غير آمن")
             redirects += 1
             if (redirects > 5) throw java.io.IOException("تحويلات كثيرة")
             current = next
@@ -293,7 +293,7 @@ private fun openFollowing(startUrl: String, referer: String?): HttpURLConnection
             val location = connection.getHeaderField("Location") ?: throw java.io.IOException("تحويل بدون عنوان")
             val next = URL(URL(current), location).toString()
             connection.disconnect()
-            if (!next.startsWith("https://")) throw java.io.IOException("تحويل إلى رابط غير آمن")
+            if (!isAllowedRedirectTarget(next)) throw java.io.IOException("تم رفض التحويل إلى نطاق غير مسموح أو اتصال غير آمن")
             redirects += 1
             if (redirects > 5) throw java.io.IOException("تحويلات كثيرة")
             current = next
