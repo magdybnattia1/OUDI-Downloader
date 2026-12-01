@@ -23,10 +23,12 @@ import { fileURLToPath } from "node:url";
 // stopped by YouTube's "sign in to confirm you're not a bot" check from
 // datacenter IPs, so they are not used at all. tv_embedded exposes the full
 // quality ladder (up to 4K) and is usually not challenged, but it fails for
-// videos that disallow embedding; the android client is the fallback (it
-// usually works, but YouTube may only offer it a 360p muxed format without
-// a PO token).
-const PLAYER_CLIENTS = ["tv_embedded", "android"];
+// videos that disallow embedding. YouTube's bot check is per client AND
+// per video — a video refused for one client/IP pair often passes with
+// another client — so several fallbacks follow: android (may only offer a
+// 360p muxed format without a PO token), then ios, tv and web_embedded,
+// which hit different API surfaces with different check strictness.
+const PLAYER_CLIENTS = ["tv_embedded", "android", "ios", "tv", "web_embedded"];
 
 function playerClientArgs(client) {
   return ["--extractor-args", `youtube:player_client=${client}`];
