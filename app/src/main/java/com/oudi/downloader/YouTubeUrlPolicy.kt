@@ -10,7 +10,7 @@ import java.util.Locale
  * and direct-media links. If the Render service is renamed, update this
  * constant to the service's real HTTPS URL.
  */
-internal const val YOUTUBE_SERVER_BASE_URL = "https://oudi-downloader-api.onrender.com"
+internal const val YOUTUBE_SERVER_BASE_URL = "https://oudi-downloader-api-66a5f.containers.snapdeploy.app"
 
 private fun hostOf(rawUrl: String): String? {
     val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
