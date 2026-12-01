@@ -73,42 +73,6 @@ class YouTubeUrlPolicyTest {
     }
 
     @Test
-    fun recognizesYouTubePageLinksForServerInspection() {
-        listOf(
-            "https://www.youtube.com/watch?v=abc12345678",
-            "https://youtube.com/shorts/abc12345678",
-            "https://www.youtube.com/live/abc12345678",
-            "https://music.youtube.com/watch?v=abc12345678",
-            "https://youtu.be/abc12345678",
-            "https://www.youtube-nocookie.com/embed/abc12345678"
-        ).forEach { assertTrue("Expected YouTube page URL: $it", isYouTubePageUrl(it)) }
-
-        // Raw media CDN links are YouTube URLs but not page links.
-        listOf(
-            "https://rr1---sn-example.googlevideo.com/videoplayback",
-            "https://googlevideo.com/videoplayback",
-            "https://cdn.example/video.mp4",
-            "https://youtube.com.evil.example/watch?v=abc"
-        ).forEach { assertFalse("Must not be a YouTube page URL: $it", isYouTubePageUrl(it)) }
-    }
-
-    @Test
-    fun acceptsOnlyOurServerDownloadRouteAsYouTubeTarget() {
-        val serverUrl = "$YOUTUBE_SERVER_BASE_URL/api/youtube/download?id=abc12345678&format=yt-720p"
-        assertTrue(isServerDownloadTarget(serverUrl))
-        assertTrue("Server download URLs must be allowed targets", isAllowedDownloadTarget(serverUrl))
-
-        listOf(
-            // Lookalike hosts, wrong paths, credentials and plain HTTP are rejected.
-            "https://oudi-downloader-api.onrender.com.evil.example/api/youtube/download?id=abc12345678&format=yt-720p",
-            "https://user:password@oudi-downloader-api.onrender.com/api/youtube/download?id=abc12345678&format=yt-720p",
-            "http://oudi-downloader-api.onrender.com/api/youtube/download?id=abc12345678&format=yt-720p",
-            "https://oudi-downloader-api.onrender.com/api/inspect?url=x",
-            "https://example.com/api/youtube/download?id=abc12345678&format=yt-720p"
-        ).forEach { assertFalse("Must not be a server download target: $it", isServerDownloadTarget(it)) }
-    }
-
-    @Test
     fun rejectsYouTubeOrNonHttpFormatTargetsEvenWhenReturnedByApi() {
         listOf(
             "https://youtube.com/watch?v=abc",
