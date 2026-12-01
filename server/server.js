@@ -25,12 +25,13 @@ let activeYouTubeDownloads = 0;
 function serverBaseUrl(req) {
   const host = String(req.headers.host || `localhost:${PORT}`).trim();
   const forwarded = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
-  // Public hosts are always served over HTTPS by our hosts' proxies, and
-  // some proxies (SnapDeploy) do not send x-forwarded-proto — defaulting to
-  // http there would hand the app cleartext download URLs that Android
-  // blocks. Only local development keeps plain http.
+  // Public hosts are always reached over HTTPS (the host's proxy terminates
+  // TLS), but the proxy-to-container hop is http and some proxies report
+  // THAT as x-forwarded-proto — trusting it hands the app cleartext
+  // download URLs that Android blocks. So: public host => always https;
+  // only local development uses the forwarded proto or plain http.
   const isLocal = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(host);
-  const proto = forwarded || (isLocal ? "http" : "https");
+  const proto = isLocal ? (forwarded || "http") : "https";
   return `${proto}://${host}`;
 }
 
