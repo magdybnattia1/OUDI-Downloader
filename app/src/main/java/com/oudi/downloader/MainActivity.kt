@@ -645,7 +645,7 @@ private fun OudiApp(context: Context) {
                 Spacer(Modifier.height(28.dp))
                 Text("مدير التحميلات", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "حمّل الملفات والفيديوهات من الروابط المباشرة المسموح بتنزيلها. تظهر الجودات فقط إذا أتاحها المصدر.",
+                    "حمّل الفيديوهات من Facebook وYouTube والملفات من الروابط المباشرة المسموح بتنزيلها. تظهر الجودات فقط إذا أتاحها المصدر.",
                     color = Muted,
                     fontSize = 13.sp
                 )
@@ -687,14 +687,14 @@ private fun OudiApp(context: Context) {
                         Button(
                             onClick = {
                                 val clean = url.trim()
-                                val isYouTubePage = isYouTubeUrl(clean)
+                                val isYouTubePage = isYouTubePageUrl(clean)
                                 if (!(clean.startsWith("https://") || clean.startsWith("http://"))) {
                                     status = "أدخل رابط HTTP أو HTTPS صحيحًا"
-                                } else if (isYouTubePage) {
+                                } else if (isYouTubeUrl(clean) && !isYouTubePage) {
                                     availableFormats = emptyList()
                                     selectedFormat = null
-                                    status = "رابط مشاهدة YouTube ليس رابط ملف قابلًا للتنزيل. استخدم خيارات YouTube الرسمية."
-                                } else if (!isAllowedDownloadTarget(clean)) {
+                                    status = "روابط وسائط YouTube المباشرة (googlevideo) غير مدعومة لأنها مؤقتة ومقيّدة. الصق رابط صفحة الفيديو بدلًا منها."
+                                } else if (!isYouTubePage && !isAllowedDownloadTarget(clean)) {
                                     availableFormats = emptyList()
                                     selectedFormat = null
                                     status = "الرابط غير صالح أو يحتوي على بيانات دخول مضمّنة. أزل اسم المستخدم وكلمة المرور من الرابط قبل الفحص."
@@ -711,10 +711,20 @@ private fun OudiApp(context: Context) {
                                         var foundFileName: String? = null
                                         try {
                                             val encoded = URLEncoder.encode(clean, "UTF-8")
-                                            val connection = (URL("https://oudi-downloader.mangalefi.workers.dev/api/inspect?url=$encoded").openConnection() as HttpURLConnection).apply {
+                                            // YouTube page links go to the OUDI server
+                                            // (yt-dlp extraction, slower + free-tier cold
+                                            // starts, hence the longer timeouts); every
+                                            // other link keeps using the Cloudflare worker.
+                                            val inspectBase = if (isYouTubePage) {
+                                                "$YOUTUBE_SERVER_BASE_URL/api/youtube/inspect"
+                                            } else {
+                                                "https://oudi-downloader.mangalefi.workers.dev/api/inspect"
+                                            }
+                                            val inspectTimeout = if (isYouTubePage) 90000 else 15000
+                                            val connection = (URL("$inspectBase?url=$encoded").openConnection() as HttpURLConnection).apply {
                                                 requestMethod = "GET"
-                                                connectTimeout = 15000
-                                                readTimeout = 15000
+                                                connectTimeout = inspectTimeout
+                                                readTimeout = inspectTimeout
                                                 setRequestProperty("Accept", "application/json")
                                             }
                                             try {
@@ -831,7 +841,7 @@ private fun OudiApp(context: Context) {
                                     selectedFormat?.let { format ->
                                         try {
                                             if (!isAllowedDownloadTarget(format.url)) {
-                                                status = "رابط التنزيل الناتج غير صالح أو غير مسموح؛ روابط مشاهدة YouTube ليست ملفات قابلة للتنزيل."
+                                                status = "رابط التنزيل الناتج غير صالح أو غير مسموح؛ لا تُقبل روابط YouTube أو googlevideo المباشرة، فقط روابط خادم OUDI والمصادر المباشرة."
                                             } else {
                                                 val guessedFileName = URLUtil.guessFileName(format.url, null, format.mimeType)
                                                 val preferredName = title.ifBlank { inspectedFileName }
