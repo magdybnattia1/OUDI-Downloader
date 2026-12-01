@@ -1,8 +1,9 @@
 services:
   - type: web
     name: oudi-downloader-api
-    runtime: docker
+    runtime: node
     rootDir: server
-    dockerfilePath: ./Dockerfile
+    buildCommand: npm install
+    startCommand: npm start
     healthCheckPath: /health
     plan: free
