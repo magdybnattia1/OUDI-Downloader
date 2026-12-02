@@ -39,6 +39,22 @@ function playerClientArgs(client) {
 // on Node, so Node is always available to hand to yt-dlp.
 const JS_RUNTIME_ARGS = ["--js-runtimes", "node"];
 
+// Second-pass attempts: the same extraction but presenting a Chrome TLS
+// fingerprint (yt-dlp impersonation). YouTube flags plain datacenter
+// requests partly by TLS fingerprint, so these attempts succeed for some
+// videos that every plain client fails on.
+const IMPERSONATE_ARGS = ["--impersonate", "chrome"];
+const IMPERSONATE_CLIENTS = ["web", "tv_embedded", "android"];
+
+// The ordered extraction attempts: every plain client first, then the
+// impersonated pass.
+function extractionAttempts() {
+  return [
+    ...PLAYER_CLIENTS.map((client) => ({ client, extraArgs: [] })),
+    ...IMPERSONATE_CLIENTS.map((client) => ({ client, extraArgs: IMPERSONATE_ARGS }))
+  ];
+}
+
 const MAX_URL_LENGTH = 4096;
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const INFO_TIMEOUT_MS = 45_000;
@@ -201,10 +217,10 @@ export function detectTools() {
 // client's error if every client fails.
 async function runYtDlp(args, { timeoutMs }) {
   let lastError = null;
-  for (const client of PLAYER_CLIENTS) {
+  for (const { client, extraArgs } of extractionAttempts()) {
     try {
       return await runYtDlpOnce(
-        [...args.slice(0, -1), ...playerClientArgs(client), args[args.length - 1]],
+        [...args.slice(0, -1), ...extraArgs, ...playerClientArgs(client), args[args.length - 1]],
         { timeoutMs }
       );
     } catch (error) {
@@ -291,7 +307,7 @@ export async function inspectYouTube(rawUrl, { serverBaseUrl, tools }) {
   };
 }
 
-function downloadWithClient({ videoId, formatId, tools, workDir, client, timeoutMs }) {
+function downloadWithClient({ videoId, formatId, tools, workDir, client, extraArgs = [], timeoutMs }) {
   return new Promise((resolve, reject) => {
     const selector = resolveFormatSelector(formatId, { ffmpegAvailable: tools.ffmpegAvailable });
     const isAudio = formatId === "yt-audio";
@@ -303,6 +319,7 @@ function downloadWithClient({ videoId, formatId, tools, workDir, client, timeout
       "--retries", "3",
       "-S", "res,vcodec:h264",
       ...JS_RUNTIME_ARGS,
+      ...extraArgs,
       ...playerClientArgs(client),
       "-o", join(workDir, "%(id)s.%(ext)s")
     ];
@@ -340,10 +357,10 @@ export async function streamYouTubeDownload(req, res, { videoId, formatId, tools
   try {
     let lastError = null;
     let downloaded = false;
-    for (const client of PLAYER_CLIENTS) {
+    for (const { client, extraArgs } of extractionAttempts()) {
       try {
         await downloadWithClient({
-          videoId, formatId, tools, workDir, client, timeoutMs: DOWNLOAD_TIMEOUT_MS
+          videoId, formatId, tools, workDir, client, extraArgs, timeoutMs: DOWNLOAD_TIMEOUT_MS
         });
         downloaded = true;
         break;
