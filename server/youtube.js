@@ -46,6 +46,14 @@ const JS_RUNTIME_ARGS = ["--js-runtimes", "node"];
 const IMPERSONATE_ARGS = ["--impersonate", "chrome"];
 const IMPERSONATE_CLIENTS = ["web", "tv_embedded", "android"];
 
+// Optional yt-dlp plugin directory (set in the Docker image): the bgutil
+// PO-token provider plugin lives there. When set, yt-dlp automatically
+// fetches proof-of-origin tokens from the local provider service, which is
+// what lets flagged datacenter IPs pass YouTube's bot check for many videos.
+const PLUGIN_ARGS = process.env.YTDLP_PLUGIN_DIR
+  ? ["--plugin-dirs", process.env.YTDLP_PLUGIN_DIR]
+  : [];
+
 // The ordered extraction attempts: every plain client first, then the
 // impersonated pass.
 function extractionAttempts() {
@@ -232,7 +240,7 @@ async function runYtDlp(args, { timeoutMs }) {
 
 function runYtDlpOnce(args, { timeoutMs }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(resolveYtDlpPath(), args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(resolveYtDlpPath(), [...PLUGIN_ARGS, ...args], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
@@ -312,6 +320,7 @@ function downloadWithClient({ videoId, formatId, tools, workDir, client, extraAr
     const selector = resolveFormatSelector(formatId, { ffmpegAvailable: tools.ffmpegAvailable });
     const isAudio = formatId === "yt-audio";
     const args = [
+      ...PLUGIN_ARGS,
       "-f", selector,
       "--no-playlist",
       "--no-warnings",
