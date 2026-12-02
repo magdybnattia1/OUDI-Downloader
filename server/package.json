@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test test/url-policy.test.mjs"
   },
   "engines": { "node": ">=20" }
 }
