@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test \"test/**/*.test.mjs\"",
-    "setup:yt-dlp": "mkdir -p bin && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o bin/yt-dlp && chmod +x bin/yt-dlp"
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "engines": { "node": ">=20" }
 }

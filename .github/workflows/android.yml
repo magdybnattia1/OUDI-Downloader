@@ -20,6 +20,12 @@ jobs:
           test -d "$ANDROID_HOME"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test direct-download server policy
+        run: npm test
+        working-directory: server
       - name: Build debug APK
         run: gradle testDebugUnitTest assembleDebug
       - name: Upload APK
